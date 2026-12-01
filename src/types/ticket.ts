@@ -5,3 +5,23 @@ export interface Ticket {
   is_paid: boolean;
   updated_at: string;
 }
+
+export interface RaffleSettings {
+  expires_at: string | null;
+  description: string | null;
+  prize: string | null;
+  ticket_price: string | null;
+  draw_date: string | null;
+  lottery_name: string | null;
+  prize_image_url: string | null;
+}
+
+export const EMPTY_RAFFLE_SETTINGS: RaffleSettings = {
+  expires_at: null,
+  description: null,
+  prize: null,
+  ticket_price: null,
+  draw_date: null,
+  lottery_name: null,
+  prize_image_url: null,
+};

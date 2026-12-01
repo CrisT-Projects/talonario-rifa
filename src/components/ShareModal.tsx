@@ -12,9 +12,11 @@ import {
   X,
 } from "lucide-react";
 
+import type { RaffleSettings } from "@/types/ticket";
+
 interface ShareModalProps {
   url: string;
-  expiresAt: string | null;
+  settings: RaffleSettings;
   isExpired: boolean;
   onClose: () => void;
 }
@@ -28,7 +30,7 @@ function formatExpirationLabel(iso: string): string {
 
 export function ShareModal({
   url,
-  expiresAt,
+  settings,
   isExpired,
   onClose,
 }: ShareModalProps) {
@@ -68,13 +70,29 @@ export function ShareModal({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onClose]);
 
-  const isFutureExpiration = Boolean(expiresAt) && !isExpired;
+  const isFutureExpiration = Boolean(settings.expires_at) && !isExpired;
 
-  const whatsappText = isFutureExpiration
-    ? `🎟️ ¡Participa en nuestra rifa!\nElige tu número de la suerte del 00 al 99 antes del ${formatExpirationLabel(
-        expiresAt!
-      )} aquí:\n${url}`
-    : `🎟️ ¡Participa en nuestra rifa!\nElige tu número de la suerte del 00 al 99 aquí:\n${url}`;
+  const messageLines: string[] = ["🎟️ ¡Participa en nuestra rifa!"];
+  if (settings.prize?.trim()) {
+    messageLines.push(`🏆 Premio: ${settings.prize.trim()}`);
+  }
+  if (settings.ticket_price?.trim()) {
+    messageLines.push(`💵 Valor: ${settings.ticket_price.trim()}`);
+  }
+  if (settings.draw_date?.trim()) {
+    messageLines.push(`📅 Fecha de juego: ${settings.draw_date.trim()}`);
+  }
+  if (settings.lottery_name?.trim()) {
+    messageLines.push(`🎰 Juega con: ${settings.lottery_name.trim()}`);
+  }
+  if (isFutureExpiration && settings.expires_at) {
+    messageLines.push(
+      `⏳ Cierra el: ${formatExpirationLabel(settings.expires_at)}`
+    );
+  }
+  messageLines.push(`Elige tu número del 00 al 99 aquí:\n${url}`);
+
+  const whatsappText = messageLines.join("\n");
 
   const whatsappHref = `https://wa.me/?text=${encodeURIComponent(whatsappText)}`;
 

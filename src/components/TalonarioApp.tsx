@@ -6,6 +6,7 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  Gift,
   Grid2x2,
   Lock,
   LogOut,
@@ -19,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import type { Ticket } from "@/types/ticket";
+import type { RaffleSettings, Ticket } from "@/types/ticket";
 import { TicketCard } from "@/components/TicketCard";
 import { ReserveModal } from "@/components/ReserveModal";
 import { AdminEditModal } from "@/components/AdminEditModal";
@@ -27,11 +28,16 @@ import { AdminLoginModal } from "@/components/AdminLoginModal";
 import { StatsPanel } from "@/components/StatsPanel";
 import { ShareModal } from "@/components/ShareModal";
 import { ExpirationModal } from "@/components/ExpirationModal";
+import { RaffleInfoCard, hasRaffleInfo } from "@/components/RaffleInfoCard";
+import {
+  RaffleDetailsModal,
+  type RaffleDetailsInput,
+} from "@/components/RaffleDetailsModal";
 
 interface TalonarioAppProps {
   initialTickets: Ticket[];
+  initialSettings: RaffleSettings;
   initialAdminEmail: string | null;
-  initialExpiresAt: string | null;
   initialNowMs: number;
 }
 
@@ -42,6 +48,16 @@ interface ToastMessage {
   id: number;
   text: string;
   tone: "success" | "info" | "error";
+}
+
+const RAFFLE_IMAGES_BUCKET = "raffle-images";
+
+function extractStoragePathFromPublicUrl(url: string | null): string | null {
+  if (!url) return null;
+  const marker = `/storage/v1/object/public/${RAFFLE_IMAGES_BUCKET}/`;
+  const idx = url.indexOf(marker);
+  if (idx === -1) return null;
+  return decodeURIComponent(url.slice(idx + marker.length));
 }
 
 function normalizeText(value: string): string {
@@ -81,15 +97,15 @@ function formatTimeRemaining(diffMs: number): string {
 
 export function TalonarioApp({
   initialTickets,
+  initialSettings,
   initialAdminEmail,
-  initialExpiresAt,
   initialNowMs,
 }: TalonarioAppProps) {
   const supabase = useMemo(() => createClient(), []);
 
   const [tickets, setTickets] = useState<Ticket[]>(initialTickets);
+  const [settings, setSettings] = useState<RaffleSettings>(initialSettings);
   const [adminEmail, setAdminEmail] = useState<string | null>(initialAdminEmail);
-  const [expiresAt, setExpiresAt] = useState<string | null>(initialExpiresAt);
   const [nowMs, setNowMs] = useState<number>(initialNowMs);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>("grid");
@@ -105,10 +121,12 @@ export function TalonarioApp({
   const [editTarget, setEditTarget] = useState<Ticket | null>(null);
   const [loginOpen, setLoginOpen] = useState(false);
   const [expirationOpen, setExpirationOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const isAdmin = Boolean(adminEmail);
+  const expiresAt = settings.expires_at;
   const expiresAtMs = expiresAt ? new Date(expiresAt).getTime() : null;
   const isExpired = expiresAtMs !== null && nowMs >= expiresAtMs;
   const remainingMs = expiresAtMs !== null ? expiresAtMs - nowMs : null;
@@ -187,6 +205,7 @@ export function TalonarioApp({
         setActiveTab("grid");
         setEditTarget(null);
         setExpirationOpen(false);
+        setDetailsOpen(false);
         setFilter((current) =>
           current === "paid" || current === "pending" ? "all" : current
         );
@@ -240,9 +259,30 @@ export function TalonarioApp({
         },
         (payload) => {
           if (payload.eventType === "UPDATE" || payload.eventType === "INSERT") {
-            const nextSettings = payload.new as { expires_at?: string | null };
-            const nextExpires = nextSettings.expires_at ?? null;
-            setExpiresAt(nextExpires);
+            const row = payload.new as Partial<RaffleSettings>;
+            const nextExpires = row.expires_at ?? null;
+            setSettings((prev) => ({
+              expires_at: nextExpires,
+              description:
+                row.description !== undefined
+                  ? row.description
+                  : prev.description,
+              prize: row.prize !== undefined ? row.prize : prev.prize,
+              ticket_price:
+                row.ticket_price !== undefined
+                  ? row.ticket_price
+                  : prev.ticket_price,
+              draw_date:
+                row.draw_date !== undefined ? row.draw_date : prev.draw_date,
+              lottery_name:
+                row.lottery_name !== undefined
+                  ? row.lottery_name
+                  : prev.lottery_name,
+              prize_image_url:
+                row.prize_image_url !== undefined
+                  ? row.prize_image_url
+                  : prev.prize_image_url,
+            }));
             setNowMs(Date.now());
             if (nextExpires && new Date(nextExpires).getTime() <= Date.now()) {
               setReserveTarget(null);
@@ -481,7 +521,7 @@ export function TalonarioApp({
       }
 
       const savedValue = (data[0] as { expires_at: string | null }).expires_at;
-      setExpiresAt(savedValue);
+      setSettings((prev) => ({ ...prev, expires_at: savedValue }));
       setNowMs(Date.now());
 
       if (savedValue) {
@@ -495,6 +535,83 @@ export function TalonarioApp({
       return { ok: true };
     },
     [supabase, showToast]
+  );
+
+  const handleSaveRaffleDetails = useCallback(
+    async (
+      input: RaffleDetailsInput
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const previousImageUrl = settings.prize_image_url;
+      let nextImageUrl: string | null = input.removeImage
+        ? null
+        : previousImageUrl;
+
+      if (input.imageFile) {
+        const rawExt = input.imageFile.name.split(".").pop()?.toLowerCase() ?? "jpg";
+        const safeExt = /^[a-z0-9]{2,5}$/.test(rawExt) ? rawExt : "jpg";
+        const filePath = `prize-${Date.now()}.${safeExt}`;
+
+        const { error: uploadError } = await supabase.storage
+          .from(RAFFLE_IMAGES_BUCKET)
+          .upload(filePath, input.imageFile, {
+            cacheControl: "3600",
+            upsert: false,
+            contentType: input.imageFile.type,
+          });
+
+        if (uploadError) {
+          return {
+            ok: false,
+            error:
+              "No se pudo subir la imagen. Verifica que pese menos de 5 MB e intenta nuevamente.",
+          };
+        }
+
+        const { data: urlData } = supabase.storage
+          .from(RAFFLE_IMAGES_BUCKET)
+          .getPublicUrl(filePath);
+        nextImageUrl = urlData.publicUrl;
+      }
+
+      const { data, error } = await supabase
+        .from("raffle_settings")
+        .update({
+          prize: input.prize,
+          description: input.description,
+          ticket_price: input.ticket_price,
+          draw_date: input.draw_date,
+          lottery_name: input.lottery_name,
+          prize_image_url: nextImageUrl,
+        })
+        .eq("id", 1)
+        .select(
+          "expires_at, description, prize, ticket_price, draw_date, lottery_name, prize_image_url"
+        );
+
+      if (error || !data || data.length === 0) {
+        return {
+          ok: false,
+          error:
+            "No se pudo guardar la información de la rifa. Verifica tu sesión de administrador.",
+        };
+      }
+
+      // Clean up replaced or removed image in storage (best-effort)
+      if (
+        previousImageUrl &&
+        previousImageUrl !== nextImageUrl
+      ) {
+        const oldPath = extractStoragePathFromPublicUrl(previousImageUrl);
+        if (oldPath) {
+          void supabase.storage.from(RAFFLE_IMAGES_BUCKET).remove([oldPath]);
+        }
+      }
+
+      setSettings(data[0] as RaffleSettings);
+      showToast("Información de la rifa actualizada.");
+      return { ok: true };
+    },
+    [supabase, settings.prize_image_url, showToast]
   );
 
   const handleAdminLogin = useCallback(
@@ -527,6 +644,7 @@ export function TalonarioApp({
     setActiveTab("grid");
     setEditTarget(null);
     setExpirationOpen(false);
+    setDetailsOpen(false);
     if (filter === "paid" || filter === "pending") {
       setFilter("all");
     }
@@ -538,6 +656,8 @@ export function TalonarioApp({
       typeof window !== "undefined" ? window.location.origin : "";
     setShareUrl(currentUrl);
   }, []);
+
+  const infoConfigured = hasRaffleInfo(settings);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -623,6 +743,13 @@ export function TalonarioApp({
 
       {/* Main Content */}
       <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6 sm:py-8">
+        {/* Public Raffle Details Card (Prize, Description, Price, Draw Date, Lottery, Optional Image) */}
+        <RaffleInfoCard
+          settings={settings}
+          isAdmin={isAdmin}
+          onEdit={() => setDetailsOpen(true)}
+        />
+
         {/* Raffle Expiration / Closed Status Banner */}
         {expiresAt ? (
           isExpired ? (
@@ -679,7 +806,7 @@ export function TalonarioApp({
 
         {/* Admin Active Banner */}
         {isAdmin ? (
-          <div className="flex flex-col items-start justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50/80 px-4 py-3 text-sm text-indigo-950 md:flex-row md:items-center">
+          <div className="flex flex-col items-start justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50/80 px-4 py-3 text-sm text-indigo-950 lg:flex-row lg:items-center">
             <div className="flex items-center gap-2.5">
               <ShieldCheck className="h-5 w-5 shrink-0 text-indigo-600" />
               <p>
@@ -694,6 +821,14 @@ export function TalonarioApp({
               <span className="shrink-0 rounded-full bg-white px-2.5 py-1 font-mono text-xs font-bold text-indigo-700 shadow-2xs">
                 {stats.paid} pagados · {stats.pending} pendientes
               </span>
+              <button
+                type="button"
+                onClick={() => setDetailsOpen(true)}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-indigo-700"
+              >
+                <Gift className="h-3.5 w-3.5" />
+                {infoConfigured ? "Editar info rifa" : "Info de la rifa"}
+              </button>
               <button
                 type="button"
                 onClick={() => setExpirationOpen(true)}
@@ -940,6 +1075,14 @@ export function TalonarioApp({
         />
       ) : null}
 
+      {detailsOpen && isAdmin ? (
+        <RaffleDetailsModal
+          settings={settings}
+          onClose={() => setDetailsOpen(false)}
+          onSave={handleSaveRaffleDetails}
+        />
+      ) : null}
+
       {expirationOpen && isAdmin ? (
         <ExpirationModal
           key={expiresAt ?? "no-expiration"}
@@ -953,7 +1096,7 @@ export function TalonarioApp({
       {shareUrl ? (
         <ShareModal
           url={shareUrl}
-          expiresAt={expiresAt}
+          settings={settings}
           isExpired={isExpired}
           onClose={() => setShareUrl(null)}
         />

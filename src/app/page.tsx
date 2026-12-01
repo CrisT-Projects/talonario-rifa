@@ -1,7 +1,11 @@
 import { Suspense } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { TalonarioApp } from "@/components/TalonarioApp";
-import type { Ticket } from "@/types/ticket";
+import {
+  EMPTY_RAFFLE_SETTINGS,
+  type RaffleSettings,
+  type Ticket,
+} from "@/types/ticket";
 
 function TalonarioSkeleton() {
   return (
@@ -32,24 +36,38 @@ async function loadInitialTalonarioData() {
       .order("number", { ascending: true }),
     supabase
       .from("raffle_settings")
-      .select("expires_at")
+      .select(
+        "expires_at, description, prize, ticket_price, draw_date, lottery_name, prize_image_url"
+      )
       .eq("id", 1)
       .maybeSingle(),
     supabase.auth.getClaims(),
   ]);
 
   const initialTickets: Ticket[] = (ticketsResult.data as Ticket[] | null) ?? [];
-  const initialExpiresAt =
-    typeof settingsResult.data?.expires_at === "string"
-      ? settingsResult.data.expires_at
-      : null;
+  const raw = settingsResult.data;
+  const initialSettings: RaffleSettings = raw
+    ? {
+        expires_at: typeof raw.expires_at === "string" ? raw.expires_at : null,
+        description: typeof raw.description === "string" ? raw.description : null,
+        prize: typeof raw.prize === "string" ? raw.prize : null,
+        ticket_price:
+          typeof raw.ticket_price === "string" ? raw.ticket_price : null,
+        draw_date: typeof raw.draw_date === "string" ? raw.draw_date : null,
+        lottery_name:
+          typeof raw.lottery_name === "string" ? raw.lottery_name : null,
+        prize_image_url:
+          typeof raw.prize_image_url === "string" ? raw.prize_image_url : null,
+      }
+    : EMPTY_RAFFLE_SETTINGS;
+
   const emailClaim = claimsResult.data?.claims?.email;
   const initialAdminEmail = typeof emailClaim === "string" ? emailClaim : null;
   const initialNowMs = Date.now();
 
   return {
     initialTickets,
-    initialExpiresAt,
+    initialSettings,
     initialAdminEmail,
     initialNowMs,
   };
@@ -58,16 +76,16 @@ async function loadInitialTalonarioData() {
 async function TalonarioLoader() {
   const {
     initialTickets,
+    initialSettings,
     initialAdminEmail,
-    initialExpiresAt,
     initialNowMs,
   } = await loadInitialTalonarioData();
 
   return (
     <TalonarioApp
       initialTickets={initialTickets}
+      initialSettings={initialSettings}
       initialAdminEmail={initialAdminEmail}
-      initialExpiresAt={initialExpiresAt}
       initialNowMs={initialNowMs}
     />
   );
