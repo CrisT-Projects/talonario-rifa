@@ -3,12 +3,15 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
+  CalendarClock,
   CheckCircle2,
+  Clock,
   Grid2x2,
   Lock,
   LogOut,
   Radio,
   Search,
+  Share2,
   ShieldCheck,
   Sparkles,
   Star,
@@ -22,10 +25,14 @@ import { ReserveModal } from "@/components/ReserveModal";
 import { AdminEditModal } from "@/components/AdminEditModal";
 import { AdminLoginModal } from "@/components/AdminLoginModal";
 import { StatsPanel } from "@/components/StatsPanel";
+import { ShareModal } from "@/components/ShareModal";
+import { ExpirationModal } from "@/components/ExpirationModal";
 
 interface TalonarioAppProps {
   initialTickets: Ticket[];
   initialAdminEmail: string | null;
+  initialExpiresAt: string | null;
+  initialNowMs: number;
 }
 
 type ActiveTab = "grid" | "stats";
@@ -45,14 +52,46 @@ function normalizeText(value: string): string {
     .trim();
 }
 
+function formatExpirationDate(iso: string): string {
+  return new Intl.DateTimeFormat("es", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(iso));
+}
+
+function formatTimeRemaining(diffMs: number): string {
+  if (diffMs <= 0) return "Cerrado";
+  const totalMinutes = Math.ceil(diffMs / 60_000);
+  if (totalMinutes < 60) {
+    return totalMinutes === 1 ? "Cierra en 1 min" : `Cierra en ${totalMinutes} min`;
+  }
+  const totalHours = Math.floor(totalMinutes / 60);
+  const remMinutes = totalMinutes % 60;
+  if (totalHours < 24) {
+    return remMinutes > 0
+      ? `Cierra en ${totalHours}h ${remMinutes}m`
+      : `Cierra en ${totalHours}h`;
+  }
+  const days = Math.floor(totalHours / 24);
+  const remHours = totalHours % 24;
+  return remHours > 0
+    ? `Cierra en ${days}d ${remHours}h`
+    : `Cierra en ${days}d`;
+}
+
 export function TalonarioApp({
   initialTickets,
   initialAdminEmail,
+  initialExpiresAt,
+  initialNowMs,
 }: TalonarioAppProps) {
   const supabase = useMemo(() => createClient(), []);
 
   const [tickets, setTickets] = useState<Ticket[]>(initialTickets);
   const [adminEmail, setAdminEmail] = useState<string | null>(initialAdminEmail);
+  const [expiresAt, setExpiresAt] = useState<string | null>(initialExpiresAt);
+  const [nowMs, setNowMs] = useState<number>(initialNowMs);
+
   const [activeTab, setActiveTab] = useState<ActiveTab>("grid");
   const [filter, setFilter] = useState<GridFilter>("all");
   const [searchQuery, setSearchQuery] = useState("");
@@ -65,9 +104,14 @@ export function TalonarioApp({
   const [reserveTarget, setReserveTarget] = useState<Ticket | null>(null);
   const [editTarget, setEditTarget] = useState<Ticket | null>(null);
   const [loginOpen, setLoginOpen] = useState(false);
+  const [expirationOpen, setExpirationOpen] = useState(false);
+  const [shareUrl, setShareUrl] = useState<string | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const isAdmin = Boolean(adminEmail);
+  const expiresAtMs = expiresAt ? new Date(expiresAt).getTime() : null;
+  const isExpired = expiresAtMs !== null && nowMs >= expiresAtMs;
+  const remainingMs = expiresAtMs !== null ? expiresAtMs - nowMs : null;
 
   const showToast = useCallback(
     (text: string, tone: ToastMessage["tone"] = "success") => {
@@ -80,7 +124,47 @@ export function TalonarioApp({
     []
   );
 
-  // Sync latest tickets (used on mount fallback or reconnect)
+  // Keep local clock synchronized and lock automatically right when expiration hits
+  useEffect(() => {
+    if (!expiresAtMs) return;
+
+    const msUntilExpiry = expiresAtMs - Date.now();
+    if (msUntilExpiry <= 0) {
+      const syncTimer = window.setTimeout(() => {
+        setNowMs(Date.now());
+        setReserveTarget(null);
+        setEditTarget(null);
+      }, 0);
+      return () => window.clearTimeout(syncTimer);
+    }
+
+    const intervalMs = msUntilExpiry <= 120_000 ? 1_000 : 15_000;
+    const intervalId = window.setInterval(() => {
+      const current = Date.now();
+      setNowMs(current);
+      if (current >= expiresAtMs) {
+        setReserveTarget(null);
+        setEditTarget(null);
+        window.clearInterval(intervalId);
+      }
+    }, intervalMs);
+
+    const exactTimeoutId =
+      msUntilExpiry <= 2_147_483_647
+        ? window.setTimeout(() => {
+            setNowMs(Date.now());
+            setReserveTarget(null);
+            setEditTarget(null);
+          }, msUntilExpiry + 50)
+        : null;
+
+    return () => {
+      window.clearInterval(intervalId);
+      if (exactTimeoutId !== null) window.clearTimeout(exactTimeoutId);
+    };
+  }, [expiresAtMs]);
+
+  // Sync latest tickets (used on race condition recovery)
   const refreshTickets = useCallback(async () => {
     const { data, error } = await supabase
       .from("tickets")
@@ -102,6 +186,7 @@ export function TalonarioApp({
       if (!nextEmail) {
         setActiveTab("grid");
         setEditTarget(null);
+        setExpirationOpen(false);
         setFilter((current) =>
           current === "paid" || current === "pending" ? "all" : current
         );
@@ -113,10 +198,10 @@ export function TalonarioApp({
     };
   }, [supabase]);
 
-  // Subscribe to Supabase Realtime postgres_changes on public.tickets
+  // Subscribe to Supabase Realtime postgres_changes on public.tickets & public.raffle_settings
   useEffect(() => {
     const channel = supabase
-      .channel("tickets-live-sync")
+      .channel("talonario-live-sync")
       .on(
         "postgres_changes",
         {
@@ -141,6 +226,27 @@ export function TalonarioApp({
               setTickets((prev) =>
                 prev.filter((item) => item.number !== removed.number)
               );
+            }
+          }
+        }
+      )
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "raffle_settings",
+          filter: "id=eq.1",
+        },
+        (payload) => {
+          if (payload.eventType === "UPDATE" || payload.eventType === "INSERT") {
+            const nextSettings = payload.new as { expires_at?: string | null };
+            const nextExpires = nextSettings.expires_at ?? null;
+            setExpiresAt(nextExpires);
+            setNowMs(Date.now());
+            if (nextExpires && new Date(nextExpires).getTime() <= Date.now()) {
+              setReserveTarget(null);
+              setEditTarget(null);
             }
           }
         }
@@ -211,6 +317,7 @@ export function TalonarioApp({
 
   const handleSelectTicket = useCallback(
     (ticket: Ticket) => {
+      if (isExpired) return;
       const isOccupied = Boolean(ticket.buyer_name && ticket.buyer_name.trim());
       if (!isOccupied) {
         setReserveTarget(ticket);
@@ -218,7 +325,7 @@ export function TalonarioApp({
         setEditTarget(ticket);
       }
     },
-    [isAdmin]
+    [isAdmin, isExpired]
   );
 
   const handleReserveTicket = useCallback(
@@ -227,6 +334,15 @@ export function TalonarioApp({
       buyerName: string,
       phone: string | null
     ): Promise<{ ok: boolean; error?: string }> => {
+      if (expiresAt && new Date(expiresAt).getTime() <= Date.now()) {
+        setNowMs(Date.now());
+        return {
+          ok: false,
+          error:
+            "El talonario ya cerró porque alcanzó su fecha límite de participación.",
+        };
+      }
+
       const { data, error } = await supabase
         .from("tickets")
         .update({
@@ -241,7 +357,8 @@ export function TalonarioApp({
       if (error) {
         return {
           ok: false,
-          error: "Ocurrió un error al reservar el número. Intenta nuevamente.",
+          error:
+            "No se pudo reservar el número. Es posible que el talonario haya cerrado.",
         };
       }
 
@@ -250,7 +367,7 @@ export function TalonarioApp({
         return {
           ok: false,
           error:
-            "Este número acaba de ser reservado por otra persona. Elige otro disponible.",
+            "Este número ya no está disponible o el talonario cerró por fecha límite.",
         };
       }
 
@@ -261,7 +378,7 @@ export function TalonarioApp({
       showToast(`¡Número #${ticketNumber} reservado para ${buyerName}!`);
       return { ok: true };
     },
-    [supabase, refreshTickets, showToast]
+    [supabase, expiresAt, refreshTickets, showToast]
   );
 
   const handleAdminUpdate = useCallback(
@@ -269,6 +386,15 @@ export function TalonarioApp({
       ticketNumber: string,
       payload: { buyer_name: string; phone: string | null; is_paid: boolean }
     ): Promise<{ ok: boolean; error?: string }> => {
+      if (expiresAt && new Date(expiresAt).getTime() <= Date.now()) {
+        setNowMs(Date.now());
+        return {
+          ok: false,
+          error:
+            "El talonario está bloqueado por fecha de expiración. Cambia o quita la fecha límite para editar.",
+        };
+      }
+
       const { data, error } = await supabase
         .from("tickets")
         .update({
@@ -283,7 +409,7 @@ export function TalonarioApp({
         return {
           ok: false,
           error:
-            "No tienes permisos o tu sesión expiró. Vuelve a iniciar sesión como administrador.",
+            "No se pudieron guardar los cambios. Verifica tu sesión o si la fecha de cierre ya expiró.",
         };
       }
 
@@ -294,11 +420,20 @@ export function TalonarioApp({
       showToast(`Cambios guardados en el número #${ticketNumber}.`);
       return { ok: true };
     },
-    [supabase, showToast]
+    [supabase, expiresAt, showToast]
   );
 
   const handleAdminRelease = useCallback(
     async (ticketNumber: string): Promise<{ ok: boolean; error?: string }> => {
+      if (expiresAt && new Date(expiresAt).getTime() <= Date.now()) {
+        setNowMs(Date.now());
+        return {
+          ok: false,
+          error:
+            "El talonario está bloqueado por fecha de expiración. Cambia o quita la fecha límite para liberar.",
+        };
+      }
+
       const { data, error } = await supabase
         .from("tickets")
         .update({
@@ -312,7 +447,8 @@ export function TalonarioApp({
       if (error || !data || data.length === 0) {
         return {
           ok: false,
-          error: "No se pudo liberar el número. Verifica tu sesión de administrador.",
+          error:
+            "No se pudo liberar el número. Verifica tu sesión o si la fecha de cierre ya expiró.",
         };
       }
 
@@ -321,6 +457,41 @@ export function TalonarioApp({
         prev.map((item) => (item.number === updated.number ? updated : item))
       );
       showToast(`Número #${ticketNumber} liberado y disponible nuevamente.`, "info");
+      return { ok: true };
+    },
+    [supabase, expiresAt, showToast]
+  );
+
+  const handleSaveExpiration = useCallback(
+    async (
+      nextExpiresAt: string | null
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const { data, error } = await supabase
+        .from("raffle_settings")
+        .update({ expires_at: nextExpiresAt })
+        .eq("id", 1)
+        .select("expires_at");
+
+      if (error || !data || data.length === 0) {
+        return {
+          ok: false,
+          error:
+            "No se pudo guardar la configuración. Verifica que tengas sesión de administrador activa.",
+        };
+      }
+
+      const savedValue = (data[0] as { expires_at: string | null }).expires_at;
+      setExpiresAt(savedValue);
+      setNowMs(Date.now());
+
+      if (savedValue) {
+        showToast(
+          `Fecha límite configurada: ${formatExpirationDate(savedValue)}.`
+        );
+      } else {
+        showToast("Fecha límite eliminada. El talonario está abierto.", "info");
+      }
+
       return { ok: true };
     },
     [supabase, showToast]
@@ -355,11 +526,18 @@ export function TalonarioApp({
     setAdminEmail(null);
     setActiveTab("grid");
     setEditTarget(null);
+    setExpirationOpen(false);
     if (filter === "paid" || filter === "pending") {
       setFilter("all");
     }
     showToast("Sesión de administrador cerrada.", "info");
   }, [supabase, filter, showToast]);
+
+  const handleOpenShare = useCallback(() => {
+    const currentUrl =
+      typeof window !== "undefined" ? window.location.origin : "";
+    setShareUrl(currentUrl);
+  }, []);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -404,9 +582,19 @@ export function TalonarioApp({
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Share QR / WhatsApp button */}
+            <button
+              type="button"
+              onClick={handleOpenShare}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-700 transition-colors hover:border-indigo-300 hover:bg-indigo-100"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              <span>Compartir</span>
+            </button>
+
             {isAdmin ? (
               <div className="flex items-center gap-2">
-                <span className="hidden items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 md:inline-flex">
+                <span className="hidden items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 lg:inline-flex">
                   <ShieldCheck className="h-3.5 w-3.5" />
                   Admin: {adminEmail}
                 </span>
@@ -416,7 +604,7 @@ export function TalonarioApp({
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700"
                 >
                   <LogOut className="h-3.5 w-3.5" />
-                  <span>Cerrar sesión</span>
+                  <span className="hidden sm:inline">Cerrar sesión</span>
                 </button>
               </div>
             ) : (
@@ -426,7 +614,7 @@ export function TalonarioApp({
                 className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-500 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-800"
               >
                 <Lock className="h-3.5 w-3.5" />
-                <span>Acceso Admin</span>
+                <span className="hidden sm:inline">Acceso Admin</span>
               </button>
             )}
           </div>
@@ -434,22 +622,87 @@ export function TalonarioApp({
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+      <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6 sm:py-8">
+        {/* Raffle Expiration / Closed Status Banner */}
+        {expiresAt ? (
+          isExpired ? (
+            <div
+              role="status"
+              className="flex flex-col items-start justify-between gap-3 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3.5 text-sm text-rose-950 sm:flex-row sm:items-center"
+            >
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white">
+                  <Lock className="h-4 w-4" />
+                </span>
+                <div>
+                  <p className="font-bold text-rose-950">
+                    Talonario cerrado — Rifa expirada
+                  </p>
+                  <p className="text-xs text-rose-800">
+                    La fecha límite venció el{" "}
+                    <span className="font-semibold">
+                      {formatExpirationDate(expiresAt)}
+                    </span>
+                    . Ya no se permiten nuevas reservas ni ediciones.
+                  </p>
+                </div>
+              </div>
+
+              {isAdmin ? (
+                <button
+                  type="button"
+                  onClick={() => setExpirationOpen(true)}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition-colors hover:bg-rose-700"
+                >
+                  <CalendarClock className="h-3.5 w-3.5" />
+                  Cambiar / Reabrir
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <div className="flex flex-col items-start justify-between gap-2 rounded-2xl border border-amber-200/90 bg-amber-50/80 px-4 py-3 text-sm text-amber-950 sm:flex-row sm:items-center">
+              <div className="flex items-center gap-2.5">
+                <Clock className="h-4 w-4 shrink-0 text-amber-600" />
+                <p className="text-xs sm:text-sm">
+                  <span className="font-bold">Cierre del talonario:</span>{" "}
+                  {formatExpirationDate(expiresAt)}
+                </p>
+              </div>
+              {remainingMs !== null ? (
+                <span className="shrink-0 rounded-full bg-amber-200/80 px-2.5 py-0.5 font-mono text-xs font-bold text-amber-950">
+                  {formatTimeRemaining(remainingMs)}
+                </span>
+              ) : null}
+            </div>
+          )
+        ) : null}
+
         {/* Admin Active Banner */}
         {isAdmin ? (
-          <div className="flex flex-col items-start justify-between gap-2 rounded-2xl border border-indigo-200 bg-indigo-50/80 px-4 py-3 text-sm text-indigo-950 sm:flex-row sm:items-center">
+          <div className="flex flex-col items-start justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50/80 px-4 py-3 text-sm text-indigo-950 md:flex-row md:items-center">
             <div className="flex items-center gap-2.5">
               <ShieldCheck className="h-5 w-5 shrink-0 text-indigo-600" />
               <p>
-                <span className="font-bold">Modo Edición Activo:</span> Haz clic
-                en cualquier número ocupado (★) para editar datos, marcar{" "}
-                <span className="font-semibold text-emerald-700">Pagado</span> o
-                liberar el boleto.
+                <span className="font-bold">Modo Administrador:</span>{" "}
+                {isExpired
+                  ? "El talonario está bloqueado por fecha de cierre. Modifica o quita la fecha límite para volver a editar."
+                  : "Haz clic en cualquier número ocupado (★) para editar datos, marcar Pagado o liberar el boleto."}
               </p>
             </div>
-            <span className="shrink-0 rounded-full bg-white px-2.5 py-1 font-mono text-xs font-bold text-indigo-700 shadow-2xs">
-              {stats.paid} pagados · {stats.pending} pendientes
-            </span>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="shrink-0 rounded-full bg-white px-2.5 py-1 font-mono text-xs font-bold text-indigo-700 shadow-2xs">
+                {stats.paid} pagados · {stats.pending} pendientes
+              </span>
+              <button
+                type="button"
+                onClick={() => setExpirationOpen(true)}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-bold text-white shadow-2xs transition-colors hover:bg-slate-800"
+              >
+                <CalendarClock className="h-3.5 w-3.5 text-amber-300" />
+                {expiresAt ? "Editar cierre" : "Fecha de cierre"}
+              </button>
+            </div>
           </div>
         ) : null}
 
@@ -533,6 +786,7 @@ export function TalonarioApp({
           <StatsPanel
             tickets={tickets}
             isAdmin={isAdmin}
+            isExpired={isExpired}
             onSelectTicket={handleSelectTicket}
           />
         ) : (
@@ -607,7 +861,9 @@ export function TalonarioApp({
             <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-500">
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-3 w-3 rounded-sm border border-dashed border-slate-400 bg-white" />
-                Disponible (haz clic para reservar)
+                {isExpired
+                  ? "Sin reservar (cerrado)"
+                  : "Disponible (haz clic para reservar)"}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
@@ -643,6 +899,7 @@ export function TalonarioApp({
                     key={ticket.number}
                     ticket={ticket}
                     isAdmin={isAdmin}
+                    isExpired={isExpired}
                     isHighlighted={
                       deferredSearch.trim().length > 0 &&
                       matchingNumbers.has(ticket.number)
@@ -680,6 +937,25 @@ export function TalonarioApp({
         <AdminLoginModal
           onClose={() => setLoginOpen(false)}
           onLogin={handleAdminLogin}
+        />
+      ) : null}
+
+      {expirationOpen && isAdmin ? (
+        <ExpirationModal
+          key={expiresAt ?? "no-expiration"}
+          expiresAt={expiresAt}
+          isExpired={isExpired}
+          onClose={() => setExpirationOpen(false)}
+          onSave={handleSaveExpiration}
+        />
+      ) : null}
+
+      {shareUrl ? (
+        <ShareModal
+          url={shareUrl}
+          expiresAt={expiresAt}
+          isExpired={isExpired}
+          onClose={() => setShareUrl(null)}
         />
       ) : null}
 

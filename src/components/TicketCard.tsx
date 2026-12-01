@@ -7,6 +7,7 @@ import type { Ticket } from "@/types/ticket";
 interface TicketCardProps {
   ticket: Ticket;
   isAdmin: boolean;
+  isExpired: boolean;
   isHighlighted: boolean;
   onSelect: (ticket: Ticket) => void;
 }
@@ -14,11 +15,13 @@ interface TicketCardProps {
 function TicketCardComponent({
   ticket,
   isAdmin,
+  isExpired,
   isHighlighted,
   onSelect,
 }: TicketCardProps) {
   const isOccupied = Boolean(ticket.buyer_name && ticket.buyer_name.trim());
-  const isClickable = !isOccupied || isAdmin;
+  const canEdit = isAdmin && !isExpired;
+  const isClickable = !isExpired && (!isOccupied || isAdmin);
 
   const handleClick = () => {
     if (!isClickable) return;
@@ -34,14 +37,16 @@ function TicketCardComponent({
         onClick={handleClick}
         disabled={!isClickable}
         title={
-          isAdmin
+          canEdit
             ? `Editar #${ticket.number} — ${ticket.buyer_name}${
                 ticket.phone ? ` (${ticket.phone})` : ""
               }`
-            : `#${ticket.number} reservado por ${ticket.buyer_name}`
+            : `#${ticket.number} reservado por ${ticket.buyer_name}${
+                isExpired ? " (talonario cerrado)" : ""
+              }`
         }
         aria-label={
-          isAdmin
+          canEdit
             ? `Editar número ${ticket.number}, reservado por ${ticket.buyer_name}`
             : `Número ${ticket.number}, ocupado por ${ticket.buyer_name}`
         }
@@ -50,7 +55,7 @@ function TicketCardComponent({
           isPaid
             ? "border-emerald-300/90 bg-gradient-to-b from-emerald-50 to-emerald-100/70 text-emerald-950 shadow-xs"
             : "border-amber-300/90 bg-gradient-to-b from-amber-50 to-amber-100/75 text-amber-950 shadow-xs",
-          isAdmin
+          canEdit
             ? "cursor-pointer hover:-translate-y-0.5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2"
             : "cursor-default",
           isHighlighted
@@ -58,7 +63,7 @@ function TicketCardComponent({
             : "",
         ].join(" ")}
       >
-        {/* Top row: prominent star + admin edit or public lock indicator */}
+        {/* Top row: prominent star + admin edit or lock indicator */}
         <div className="flex w-full items-center justify-between">
           <span
             className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-amber-400/25 text-amber-500"
@@ -67,7 +72,7 @@ function TicketCardComponent({
             <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
           </span>
 
-          {isAdmin ? (
+          {canEdit ? (
             <span className="inline-flex items-center gap-0.5 rounded-full bg-white/85 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 shadow-2xs transition-colors group-hover:bg-indigo-600 group-hover:text-white">
               <Pencil className="h-2.5 w-2.5" />
             </span>
@@ -79,7 +84,7 @@ function TicketCardComponent({
           )}
         </div>
 
-        {/* Ticket Number with featured Star badge */}
+        {/* Ticket Number */}
         <div className="my-0.5 flex flex-col items-center">
           <span className="font-mono text-xl font-extrabold leading-none tracking-tight sm:text-2xl">
             {ticket.number}
@@ -123,23 +128,45 @@ function TicketCardComponent({
     <button
       type="button"
       onClick={handleClick}
-      title={`Reservar número #${ticket.number}`}
-      aria-label={`Número ${ticket.number}, disponible. Haz clic para reservar`}
+      disabled={!isClickable}
+      title={
+        isExpired
+          ? `Número #${ticket.number} — Talonario cerrado`
+          : `Reservar número #${ticket.number}`
+      }
+      aria-label={
+        isExpired
+          ? `Número ${ticket.number}, sin reservar. Talonario cerrado`
+          : `Número ${ticket.number}, disponible. Haz clic para reservar`
+      }
       className={[
-        "group relative flex min-h-[104px] cursor-pointer flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-slate-300 bg-white p-2.5 text-center shadow-2xs transition-all duration-200 select-none",
-        "hover:-translate-y-0.5 hover:border-solid hover:border-indigo-400 hover:bg-indigo-50/50 hover:shadow-md",
-        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2",
-        isHighlighted
-          ? "ring-2 ring-indigo-600 ring-offset-2"
-          : "",
+        "group relative flex min-h-[104px] flex-col items-center justify-center gap-1.5 rounded-2xl border p-2.5 text-center shadow-2xs transition-all duration-200 select-none",
+        isExpired
+          ? "cursor-default border-slate-200 bg-slate-100/80 text-slate-400"
+          : "cursor-pointer border-dashed border-slate-300 bg-white hover:-translate-y-0.5 hover:border-solid hover:border-indigo-400 hover:bg-indigo-50/50 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2",
+        isHighlighted ? "ring-2 ring-indigo-600 ring-offset-2" : "",
       ].join(" ")}
     >
-      <span className="font-mono text-2xl font-bold tracking-tight text-slate-800 transition-colors group-hover:text-indigo-700 sm:text-[26px]">
+      <span
+        className={[
+          "font-mono text-2xl font-bold tracking-tight transition-colors sm:text-[26px]",
+          isExpired
+            ? "text-slate-400"
+            : "text-slate-800 group-hover:text-indigo-700",
+        ].join(" ")}
+      >
         {ticket.number}
       </span>
-      <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500 transition-colors group-hover:bg-indigo-600 group-hover:text-white">
-        Disponible
-      </span>
+      {isExpired ? (
+        <span className="inline-flex items-center gap-1 rounded-full bg-slate-200/80 px-2 py-0.5 text-[10px] font-medium text-slate-500">
+          <Lock className="h-2.5 w-2.5" />
+          Cerrado
+        </span>
+      ) : (
+        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500 transition-colors group-hover:bg-indigo-600 group-hover:text-white">
+          Disponible
+        </span>
+      )}
     </button>
   );
 }

@@ -22,25 +22,53 @@ function TalonarioSkeleton() {
   );
 }
 
-async function TalonarioLoader() {
+async function loadInitialTalonarioData() {
   const supabase = await createClient();
 
-  const [ticketsResult, claimsResult] = await Promise.all([
+  const [ticketsResult, settingsResult, claimsResult] = await Promise.all([
     supabase
       .from("tickets")
       .select("number, buyer_name, phone, is_paid, updated_at")
       .order("number", { ascending: true }),
+    supabase
+      .from("raffle_settings")
+      .select("expires_at")
+      .eq("id", 1)
+      .maybeSingle(),
     supabase.auth.getClaims(),
   ]);
 
   const initialTickets: Ticket[] = (ticketsResult.data as Ticket[] | null) ?? [];
+  const initialExpiresAt =
+    typeof settingsResult.data?.expires_at === "string"
+      ? settingsResult.data.expires_at
+      : null;
   const emailClaim = claimsResult.data?.claims?.email;
   const initialAdminEmail = typeof emailClaim === "string" ? emailClaim : null;
+  const initialNowMs = Date.now();
+
+  return {
+    initialTickets,
+    initialExpiresAt,
+    initialAdminEmail,
+    initialNowMs,
+  };
+}
+
+async function TalonarioLoader() {
+  const {
+    initialTickets,
+    initialAdminEmail,
+    initialExpiresAt,
+    initialNowMs,
+  } = await loadInitialTalonarioData();
 
   return (
     <TalonarioApp
       initialTickets={initialTickets}
       initialAdminEmail={initialAdminEmail}
+      initialExpiresAt={initialExpiresAt}
+      initialNowMs={initialNowMs}
     />
   );
 }

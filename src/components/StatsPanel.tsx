@@ -16,6 +16,7 @@ import type { Ticket } from "@/types/ticket";
 interface StatsPanelProps {
   tickets: Ticket[];
   isAdmin: boolean;
+  isExpired: boolean;
   onSelectTicket: (ticket: Ticket) => void;
 }
 
@@ -38,6 +39,7 @@ function normalizeText(value: string): string {
 export function StatsPanel({
   tickets,
   isAdmin,
+  isExpired,
   onSelectTicket,
 }: StatsPanelProps) {
   const [query, setQuery] = useState("");
@@ -280,17 +282,18 @@ export function StatsPanel({
 
                   <div className="flex flex-wrap gap-1.5">
                     {group.tickets.map((ticket) => {
+                      const canEdit = isAdmin && !isExpired;
                       const chipClass = [
                         "inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 font-mono text-xs font-bold transition-all",
                         ticket.is_paid
                           ? "border-emerald-200 bg-emerald-50 text-emerald-800"
                           : "border-amber-200 bg-amber-50 text-amber-900",
-                        isAdmin
+                        canEdit
                           ? "cursor-pointer hover:-translate-y-0.5 hover:shadow-xs"
                           : "cursor-default",
                       ].join(" ");
 
-                      if (isAdmin) {
+                      if (canEdit) {
                         return (
                           <button
                             key={ticket.number}
@@ -314,6 +317,13 @@ export function StatsPanel({
                         <span key={ticket.number} className={chipClass}>
                           <Star className="h-3 w-3 fill-amber-400 text-amber-500" />
                           #{ticket.number}
+                          {isAdmin ? (
+                            ticket.is_paid ? (
+                              <CheckCircle2 className="h-3 w-3 text-emerald-600" />
+                            ) : (
+                              <Clock className="h-3 w-3 text-amber-600" />
+                            )
+                          ) : null}
                         </span>
                       );
                     })}
