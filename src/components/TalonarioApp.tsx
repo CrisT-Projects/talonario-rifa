@@ -97,7 +97,15 @@ export function TalonarioApp({
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
-      setAdminEmail(session?.user?.email ?? null);
+      const nextEmail = session?.user?.email ?? null;
+      setAdminEmail(nextEmail);
+      if (!nextEmail) {
+        setActiveTab("grid");
+        setEditTarget(null);
+        setFilter((current) =>
+          current === "paid" || current === "pending" ? "all" : current
+        );
+      }
     });
 
     return () => {
@@ -345,6 +353,7 @@ export function TalonarioApp({
   const handleAdminLogout = useCallback(async () => {
     await supabase.auth.signOut();
     setAdminEmail(null);
+    setActiveTab("grid");
     setEditTarget(null);
     if (filter === "paid" || filter === "pending") {
       setFilter("all");
@@ -444,90 +453,109 @@ export function TalonarioApp({
           </div>
         ) : null}
 
-        {/* Top Progress Summary & Navigation Tabs */}
-        <div className="flex flex-col gap-4 rounded-3xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:p-5 lg:flex-row lg:items-center lg:justify-between">
-          {/* Progress Overview */}
-          <div className="flex-1 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-amber-500" />
-                <span className="text-sm font-bold text-slate-900">
-                  {stats.occupied} / {stats.total} números elegidos
-                </span>
-                <span className="text-xs font-medium text-slate-500">
-                  ({stats.available} disponibles)
+        {/* Top Progress Summary & Navigation Tabs (Admin Only) */}
+        {isAdmin ? (
+          <div className="flex flex-col gap-4 rounded-3xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:p-5 lg:flex-row lg:items-center lg:justify-between">
+            {/* Progress Overview */}
+            <div className="flex-1 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-amber-500" />
+                  <span className="text-sm font-bold text-slate-900">
+                    {stats.occupied} / {stats.total} números elegidos
+                  </span>
+                  <span className="text-xs font-medium text-slate-500">
+                    ({stats.available} disponibles)
+                  </span>
+                </div>
+                <span className="font-mono text-sm font-extrabold text-indigo-700">
+                  {stats.percentage}%
                 </span>
               </div>
-              <span className="font-mono text-sm font-extrabold text-indigo-700">
-                {stats.percentage}%
-              </span>
-            </div>
-            <div
-              className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100"
-              role="progressbar"
-              aria-valuenow={stats.percentage}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-label="Progreso de números elegidos"
-            >
               <div
-                className="h-full rounded-full bg-gradient-to-r from-indigo-600 via-violet-600 to-amber-500 transition-all duration-500 ease-out"
-                style={{ width: `${stats.percentage}%` }}
-              />
+                className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100"
+                role="progressbar"
+                aria-valuenow={stats.percentage}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-label="Progreso de números elegidos"
+              >
+                <div
+                  className="h-full rounded-full bg-gradient-to-r from-indigo-600 via-violet-600 to-amber-500 transition-all duration-500 ease-out"
+                  style={{ width: `${stats.percentage}%` }}
+                />
+              </div>
+            </div>
+
+            {/* View Switcher Tabs */}
+            <div
+              className="inline-flex shrink-0 rounded-2xl bg-slate-100 p-1"
+              role="tablist"
+              aria-label="Vistas del talonario"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "grid"}
+                onClick={() => setActiveTab("grid")}
+                className={[
+                  "inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all sm:flex-initial",
+                  activeTab === "grid"
+                    ? "bg-white text-indigo-700 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900",
+                ].join(" ")}
+              >
+                <Grid2x2 className="h-4 w-4" />
+                Talonario 00–99
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "stats"}
+                onClick={() => setActiveTab("stats")}
+                className={[
+                  "inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all sm:flex-initial",
+                  activeTab === "stats"
+                    ? "bg-white text-indigo-700 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900",
+                ].join(" ")}
+              >
+                <BarChart3 className="h-4 w-4" />
+                Estadísticas
+              </button>
             </div>
           </div>
-
-          {/* View Switcher Tabs */}
-          <div
-            className="inline-flex shrink-0 rounded-2xl bg-slate-100 p-1"
-            role="tablist"
-            aria-label="Vistas del talonario"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "grid"}
-              onClick={() => setActiveTab("grid")}
-              className={[
-                "inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all sm:flex-initial",
-                activeTab === "grid"
-                  ? "bg-white text-indigo-700 shadow-xs"
-                  : "text-slate-600 hover:text-slate-900",
-              ].join(" ")}
-            >
-              <Grid2x2 className="h-4 w-4" />
-              Talonario 00–99
-            </button>
-
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "stats"}
-              onClick={() => setActiveTab("stats")}
-              className={[
-                "inline-flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition-all sm:flex-initial",
-                activeTab === "stats"
-                  ? "bg-white text-indigo-700 shadow-xs"
-                  : "text-slate-600 hover:text-slate-900",
-              ].join(" ")}
-            >
-              <BarChart3 className="h-4 w-4" />
-              Estadísticas
-            </button>
-          </div>
-        </div>
+        ) : null}
 
         {/* Tab Panel Content */}
-        {activeTab === "grid" ? (
+        {activeTab === "stats" && isAdmin ? (
+          <StatsPanel
+            tickets={tickets}
+            isAdmin={isAdmin}
+            onSelectTicket={handleSelectTicket}
+          />
+        ) : (
           <section className="space-y-4" aria-label="Cuadrícula de números 00 al 99">
             {/* Quick Search + Filter Bar + Legend */}
             <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
                   [
-                    { id: "all", label: `Todos (${stats.total})` },
-                    { id: "available", label: `Disponibles (${stats.available})` },
-                    { id: "occupied", label: `Elegidos (${stats.occupied})` },
+                    {
+                      id: "all",
+                      label: isAdmin ? `Todos (${stats.total})` : "Todos",
+                    },
+                    {
+                      id: "available",
+                      label: isAdmin
+                        ? `Disponibles (${stats.available})`
+                        : "Disponibles",
+                    },
+                    {
+                      id: "occupied",
+                      label: isAdmin ? `Elegidos (${stats.occupied})` : "Elegidos",
+                    },
                     ...(isAdmin
                       ? [
                           { id: "paid", label: `Pagados (${stats.paid})` },
@@ -625,12 +653,6 @@ export function TalonarioApp({
               </div>
             )}
           </section>
-        ) : (
-          <StatsPanel
-            tickets={tickets}
-            isAdmin={isAdmin}
-            onSelectTicket={handleSelectTicket}
-          />
         )}
       </main>
 
