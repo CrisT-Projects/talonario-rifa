@@ -8,10 +8,13 @@ import {
   FileText,
   Gift,
   ImagePlus,
+  KeyRound,
+  Landmark,
   Loader2,
   Save,
   Trash2,
   Trophy,
+  User,
   X,
 } from "lucide-react";
 import type { RaffleSettings } from "@/types/ticket";
@@ -22,6 +25,9 @@ export interface RaffleDetailsInput {
   ticket_price: string | null;
   draw_date: string | null;
   lottery_name: string | null;
+  payment_method: string | null;
+  payment_key: string | null;
+  payment_holder: string | null;
   imageFile: File | null;
   removeImage: boolean;
 }
@@ -50,6 +56,13 @@ export function RaffleDetailsModal({
   const [ticketPrice, setTicketPrice] = useState(settings.ticket_price ?? "");
   const [drawDate, setDrawDate] = useState(settings.draw_date ?? "");
   const [lotteryName, setLotteryName] = useState(settings.lottery_name ?? "");
+  const [paymentMethod, setPaymentMethod] = useState(
+    settings.payment_method ?? ""
+  );
+  const [paymentKey, setPaymentKey] = useState(settings.payment_key ?? "");
+  const [paymentHolder, setPaymentHolder] = useState(
+    settings.payment_holder ?? ""
+  );
 
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
@@ -132,6 +145,9 @@ export function RaffleDetailsModal({
       ticket_price: normalizeField(ticketPrice),
       draw_date: normalizeField(drawDate),
       lottery_name: normalizeField(lotteryName),
+      payment_method: normalizeField(paymentMethod),
+      payment_key: normalizeField(paymentKey),
+      payment_holder: normalizeField(paymentHolder),
       imageFile,
       removeImage,
     });
@@ -231,7 +247,7 @@ export function RaffleDetailsModal({
                 maxLength={600}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Ej. Participa eligiendo tu número favorito. Incluye envío gratis a todo el país y detalles de pago por Nequi / Daviplata..."
+                placeholder="Ej. Participa eligiendo tu número favorito. Incluye envío gratis a todo el país..."
                 disabled={submitting}
                 className="w-full resize-y rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:bg-slate-50"
               />
@@ -305,6 +321,87 @@ export function RaffleDetailsModal({
                 disabled={submitting}
                 className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 disabled:bg-slate-50"
               />
+            </div>
+          </div>
+
+          {/* Payment Account / Key Section */}
+          <div className="space-y-3 rounded-2xl border border-teal-200/80 bg-teal-50/50 p-4">
+            <div>
+              <h3 className="text-sm font-bold text-teal-950">
+                Cuenta o llave para pagos
+              </h3>
+              <p className="text-xs text-teal-800/80">
+                Se mostrará a los participantes con un botón para copiar la llave
+                fácilmente.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="raffle-payment-method"
+                  className="mb-1 block text-xs font-semibold text-slate-700"
+                >
+                  Banco / Plataforma
+                </label>
+                <div className="relative">
+                  <Landmark className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="raffle-payment-method"
+                    type="text"
+                    maxLength={80}
+                    value={paymentMethod}
+                    onChange={(e) => setPaymentMethod(e.target.value)}
+                    placeholder="Ej. Nequi / Llave Bre-B"
+                    disabled={submitting}
+                    className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 disabled:bg-slate-50"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="raffle-payment-holder"
+                  className="mb-1 block text-xs font-semibold text-slate-700"
+                >
+                  Titular (opcional)
+                </label>
+                <div className="relative">
+                  <User className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="raffle-payment-holder"
+                    type="text"
+                    maxLength={80}
+                    value={paymentHolder}
+                    onChange={(e) => setPaymentHolder(e.target.value)}
+                    placeholder="Ej. María González"
+                    disabled={submitting}
+                    className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 disabled:bg-slate-50"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label
+                htmlFor="raffle-payment-key"
+                className="mb-1 block text-xs font-semibold text-slate-700"
+              >
+                Llave o número de cuenta (valor copiable)
+              </label>
+              <div className="relative">
+                <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  id="raffle-payment-key"
+                  type="text"
+                  maxLength={100}
+                  value={paymentKey}
+                  onChange={(e) => setPaymentKey(e.target.value)}
+                  placeholder="Ej. @mirifa, 3001234567 o 123-456789-00"
+                  disabled={submitting}
+                  className="w-full rounded-xl border border-slate-300 bg-white py-2 pl-9 pr-3 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-teal-500 focus:outline-none focus:ring-2 focus:ring-teal-500/20 disabled:bg-slate-50"
+                />
+              </div>
             </div>
           </div>
 

@@ -14,6 +14,9 @@ export interface RaffleSettings {
   draw_date: string | null;
   lottery_name: string | null;
   prize_image_url: string | null;
+  payment_method: string | null;
+  payment_key: string | null;
+  payment_holder: string | null;
 }
 
 export const EMPTY_RAFFLE_SETTINGS: RaffleSettings = {
@@ -24,4 +27,7 @@ export const EMPTY_RAFFLE_SETTINGS: RaffleSettings = {
   draw_date: null,
   lottery_name: null,
   prize_image_url: null,
+  payment_method: null,
+  payment_key: null,
+  payment_holder: null,
 };

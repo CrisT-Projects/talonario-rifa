@@ -85,6 +85,12 @@ export function ShareModal({
   if (settings.lottery_name?.trim()) {
     messageLines.push(`🎰 Juega con: ${settings.lottery_name.trim()}`);
   }
+  if (settings.payment_key?.trim()) {
+    const methodLabel = settings.payment_method?.trim()
+      ? ` (${settings.payment_method.trim()})`
+      : "";
+    messageLines.push(`💳 Pago${methodLabel}: ${settings.payment_key.trim()}`);
+  }
   if (isFutureExpiration && settings.expires_at) {
     messageLines.push(
       `⏳ Cierra el: ${formatExpirationLabel(settings.expires_at)}`

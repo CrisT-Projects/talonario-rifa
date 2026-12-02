@@ -37,7 +37,7 @@ async function loadInitialTalonarioData() {
     supabase
       .from("raffle_settings")
       .select(
-        "expires_at, description, prize, ticket_price, draw_date, lottery_name, prize_image_url"
+        "expires_at, description, prize, ticket_price, draw_date, lottery_name, prize_image_url, payment_method, payment_key, payment_holder"
       )
       .eq("id", 1)
       .maybeSingle(),
@@ -58,6 +58,12 @@ async function loadInitialTalonarioData() {
           typeof raw.lottery_name === "string" ? raw.lottery_name : null,
         prize_image_url:
           typeof raw.prize_image_url === "string" ? raw.prize_image_url : null,
+        payment_method:
+          typeof raw.payment_method === "string" ? raw.payment_method : null,
+        payment_key:
+          typeof raw.payment_key === "string" ? raw.payment_key : null,
+        payment_holder:
+          typeof raw.payment_holder === "string" ? raw.payment_holder : null,
       }
     : EMPTY_RAFFLE_SETTINGS;
 

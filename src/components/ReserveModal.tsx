@@ -1,11 +1,23 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Loader2, Phone, Star, Ticket as TicketIcon, User, X } from "lucide-react";
-import type { Ticket } from "@/types/ticket";
+import {
+  Check,
+  Copy,
+  KeyRound,
+  Landmark,
+  Loader2,
+  Phone,
+  Star,
+  Ticket as TicketIcon,
+  User,
+  X,
+} from "lucide-react";
+import type { RaffleSettings, Ticket } from "@/types/ticket";
 
 interface ReserveModalProps {
   ticket: Ticket;
+  settings: RaffleSettings;
   onClose: () => void;
   onReserve: (
     ticketNumber: string,
@@ -14,11 +26,17 @@ interface ReserveModalProps {
   ) => Promise<{ ok: boolean; error?: string }>;
 }
 
-export function ReserveModal({ ticket, onClose, onReserve }: ReserveModalProps) {
+export function ReserveModal({
+  ticket,
+  settings,
+  onClose,
+  onReserve,
+}: ReserveModalProps) {
   const [buyerName, setBuyerName] = useState("");
   const [phone, setPhone] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -37,6 +55,31 @@ export function ReserveModal({ ticket, onClose, onReserve }: ReserveModalProps) 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onClose, submitting]);
+
+  const hasPayment = Boolean(
+    settings.payment_method?.trim() ||
+      settings.payment_key?.trim() ||
+      settings.payment_holder?.trim()
+  );
+
+  const handleCopyKey = async () => {
+    const keyToCopy = settings.payment_key?.trim();
+    if (!keyToCopy) return;
+    try {
+      await navigator.clipboard.writeText(keyToCopy);
+    } catch {
+      const textarea = document.createElement("textarea");
+      textarea.value = keyToCopy;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textarea);
+    }
+    setCopiedKey(true);
+    window.setTimeout(() => setCopiedKey(false), 2400);
+  };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -103,7 +146,7 @@ export function ReserveModal({ ticket, onClose, onReserve }: ReserveModalProps) 
             onClick={onClose}
             disabled={submitting}
             aria-label="Cerrar ventana"
-            className="rounded-xl p-2 text-white/80 transition-colors hover:bg-white/15 hover:text-white disabled:opacity-50"
+            className="cursor-pointer rounded-xl p-2 text-white/80 transition-colors hover:bg-white/15 hover:text-white disabled:opacity-50"
           >
             <X className="h-5 w-5" />
           </button>
@@ -162,6 +205,61 @@ export function ReserveModal({ ticket, onClose, onReserve }: ReserveModalProps) 
               />
             </div>
           </div>
+
+          {/* Payment Account / Copy Key Quick Strip */}
+          {hasPayment ? (
+            <div className="rounded-2xl border border-teal-200 bg-teal-50/70 p-3.5">
+              <div className="flex items-start justify-between gap-2.5">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-teal-800">
+                    <Landmark className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      Pago
+                      {settings.payment_method?.trim()
+                        ? ` · ${settings.payment_method.trim()}`
+                        : ""}
+                    </span>
+                  </p>
+                  {settings.payment_key?.trim() ? (
+                    <p className="mt-1 flex items-center gap-1 break-all font-mono text-xs font-extrabold text-slate-900">
+                      <KeyRound className="h-3 w-3 shrink-0 text-teal-600" />
+                      <span>{settings.payment_key.trim()}</span>
+                    </p>
+                  ) : null}
+                  {settings.payment_holder?.trim() ? (
+                    <p className="mt-0.5 text-[11px] text-slate-600">
+                      Titular: {settings.payment_holder.trim()}
+                    </p>
+                  ) : null}
+                </div>
+
+                {settings.payment_key?.trim() ? (
+                  <button
+                    type="button"
+                    onClick={handleCopyKey}
+                    className={[
+                      "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors",
+                      copiedKey
+                        ? "bg-emerald-600 text-white"
+                        : "bg-teal-600 text-white hover:bg-teal-700",
+                    ].join(" ")}
+                  >
+                    {copiedKey ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" />
+                        Copiada
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        Copiar llave
+                      </>
+                    )}
+                  </button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
 
           {error ? (
             <div

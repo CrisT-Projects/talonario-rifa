@@ -5,6 +5,10 @@ import {
   Award,
   Banknote,
   Calendar,
+  Check,
+  Copy,
+  KeyRound,
+  Landmark,
   Maximize2,
   Pencil,
   Sparkles,
@@ -26,8 +30,26 @@ export function hasRaffleInfo(settings: RaffleSettings): boolean {
       settings.ticket_price?.trim() ||
       settings.draw_date?.trim() ||
       settings.lottery_name?.trim() ||
-      settings.prize_image_url?.trim()
+      settings.prize_image_url?.trim() ||
+      settings.payment_method?.trim() ||
+      settings.payment_key?.trim() ||
+      settings.payment_holder?.trim()
   );
+}
+
+async function copyTextToClipboard(value: string): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(value);
+  } catch {
+    const textarea = document.createElement("textarea");
+    textarea.value = value;
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    document.execCommand("copy");
+    document.body.removeChild(textarea);
+  }
 }
 
 export function RaffleInfoCard({
@@ -36,6 +58,7 @@ export function RaffleInfoCard({
   onEdit,
 }: RaffleInfoCardProps) {
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [copiedKey, setCopiedKey] = useState(false);
 
   useEffect(() => {
     if (!lightboxOpen) return;
@@ -56,6 +79,19 @@ export function RaffleInfoCard({
       settings.draw_date?.trim() ||
       settings.lottery_name?.trim()
   );
+  const hasPayment = Boolean(
+    settings.payment_method?.trim() ||
+      settings.payment_key?.trim() ||
+      settings.payment_holder?.trim()
+  );
+
+  const handleCopyKey = async () => {
+    const keyToCopy = settings.payment_key?.trim();
+    if (!keyToCopy) return;
+    await copyTextToClipboard(keyToCopy);
+    setCopiedKey(true);
+    window.setTimeout(() => setCopiedKey(false), 2400);
+  };
 
   return (
     <>
@@ -159,6 +195,61 @@ export function RaffleInfoCard({
                       </p>
                     </div>
                   </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            {/* Payment Account & Copy Key Box */}
+            {hasPayment ? (
+              <div className="flex flex-col gap-3 rounded-2xl border border-teal-200/90 bg-gradient-to-r from-teal-50/90 to-emerald-50/70 p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-600 text-white shadow-2xs">
+                    <Landmark className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-teal-700">
+                      Datos para pagar
+                      {settings.payment_method?.trim()
+                        ? ` · ${settings.payment_method.trim()}`
+                        : ""}
+                    </p>
+                    {settings.payment_key?.trim() ? (
+                      <p className="mt-0.5 flex items-center gap-1.5 break-all font-mono text-sm font-extrabold text-slate-900 sm:text-base">
+                        <KeyRound className="h-3.5 w-3.5 shrink-0 text-teal-600" />
+                        <span>{settings.payment_key.trim()}</span>
+                      </p>
+                    ) : null}
+                    {settings.payment_holder?.trim() ? (
+                      <p className="mt-0.5 text-xs font-medium text-slate-600">
+                        Titular: {settings.payment_holder.trim()}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+
+                {settings.payment_key?.trim() ? (
+                  <button
+                    type="button"
+                    onClick={handleCopyKey}
+                    className={[
+                      "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold shadow-2xs transition-all",
+                      copiedKey
+                        ? "bg-emerald-600 text-white"
+                        : "bg-teal-600 text-white hover:bg-teal-700",
+                    ].join(" ")}
+                  >
+                    {copiedKey ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" />
+                        ¡Llave copiada!
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5" />
+                        Copiar llave
+                      </>
+                    )}
+                  </button>
                 ) : null}
               </div>
             ) : null}

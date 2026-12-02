@@ -282,6 +282,18 @@ export function TalonarioApp({
                 row.prize_image_url !== undefined
                   ? row.prize_image_url
                   : prev.prize_image_url,
+              payment_method:
+                row.payment_method !== undefined
+                  ? row.payment_method
+                  : prev.payment_method,
+              payment_key:
+                row.payment_key !== undefined
+                  ? row.payment_key
+                  : prev.payment_key,
+              payment_holder:
+                row.payment_holder !== undefined
+                  ? row.payment_holder
+                  : prev.payment_holder,
             }));
             setNowMs(Date.now());
             if (nextExpires && new Date(nextExpires).getTime() <= Date.now()) {
@@ -581,11 +593,14 @@ export function TalonarioApp({
           ticket_price: input.ticket_price,
           draw_date: input.draw_date,
           lottery_name: input.lottery_name,
+          payment_method: input.payment_method,
+          payment_key: input.payment_key,
+          payment_holder: input.payment_holder,
           prize_image_url: nextImageUrl,
         })
         .eq("id", 1)
         .select(
-          "expires_at, description, prize, ticket_price, draw_date, lottery_name, prize_image_url"
+          "expires_at, description, prize, ticket_price, draw_date, lottery_name, prize_image_url, payment_method, payment_key, payment_holder"
         );
 
       if (error || !data || data.length === 0) {
@@ -1053,6 +1068,7 @@ export function TalonarioApp({
         <ReserveModal
           key={reserveTarget.number}
           ticket={reserveTarget}
+          settings={settings}
           onClose={() => setReserveTarget(null)}
           onReserve={handleReserveTicket}
         />
