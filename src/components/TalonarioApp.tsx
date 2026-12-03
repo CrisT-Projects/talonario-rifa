@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   BarChart3,
   CalendarClock,
@@ -20,7 +27,17 @@ import {
   X,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
-import type { RaffleSettings, Ticket } from "@/types/ticket";
+import {
+  clearKeepSessionPreference,
+  isExpiredEphemeralSession,
+  setKeepSessionPreference,
+} from "@/lib/supabase/session-persistence";
+import {
+  normalizeTicket,
+  type RaffleSettings,
+  type RawTicketRow,
+  type Ticket,
+} from "@/types/ticket";
 import { TicketCard } from "@/components/TicketCard";
 import { ReserveModal } from "@/components/ReserveModal";
 import { AdminEditModal } from "@/components/AdminEditModal";
@@ -126,6 +143,12 @@ export function TalonarioApp({
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const isAdmin = Boolean(adminEmail);
+  const isAdminRef = useRef(isAdmin);
+
+  useEffect(() => {
+    isAdminRef.current = isAdmin;
+  }, [isAdmin]);
+
   const expiresAt = settings.expires_at;
   const expiresAtMs = expiresAt ? new Date(expiresAt).getTime() : null;
   const isExpired = expiresAtMs !== null && nowMs >= expiresAtMs;
@@ -141,6 +164,45 @@ export function TalonarioApp({
     },
     []
   );
+
+  // Sync latest tickets with privacy enforced for non-admins
+  const refreshTickets = useCallback(
+    async (includePrivate: boolean) => {
+      const { data, error } = await supabase
+        .from("tickets")
+        .select("number, buyer_name, phone, is_paid, updated_at")
+        .order("number", { ascending: true });
+
+      if (!error && data) {
+        setTickets(
+          (data as RawTicketRow[]).map((row) =>
+            normalizeTicket(row, includePrivate)
+          )
+        );
+      }
+    },
+    [supabase]
+  );
+
+  // End ephemeral admin sessions automatically if the browser was closed and reopened
+  useEffect(() => {
+    if (!initialAdminEmail) return;
+    if (!isExpiredEphemeralSession()) return;
+
+    void supabase.auth.signOut().then(() => {
+      clearKeepSessionPreference();
+      setAdminEmail(null);
+      setActiveTab("grid");
+      setTickets((prev) =>
+        prev.map((item) => ({
+          ...item,
+          buyer_name: null,
+          phone: null,
+          is_paid: false,
+        }))
+      );
+    });
+  }, [initialAdminEmail, supabase]);
 
   // Keep local clock synchronized and lock automatically right when expiration hits
   useEffect(() => {
@@ -182,25 +244,16 @@ export function TalonarioApp({
     };
   }, [expiresAtMs]);
 
-  // Sync latest tickets (used on race condition recovery)
-  const refreshTickets = useCallback(async () => {
-    const { data, error } = await supabase
-      .from("tickets")
-      .select("number, buyer_name, phone, is_paid, updated_at")
-      .order("number", { ascending: true });
-
-    if (!error && data) {
-      setTickets(data as Ticket[]);
-    }
-  }, [supabase]);
-
   // Listen to auth changes (login / logout / session refresh)
   useEffect(() => {
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
       const nextEmail = session?.user?.email ?? null;
+      const wasAdmin = isAdminRef.current;
+      isAdminRef.current = Boolean(nextEmail);
       setAdminEmail(nextEmail);
+
       if (!nextEmail) {
         setActiveTab("grid");
         setEditTarget(null);
@@ -209,13 +262,25 @@ export function TalonarioApp({
         setFilter((current) =>
           current === "paid" || current === "pending" ? "all" : current
         );
+        if (wasAdmin) {
+          setTickets((prev) =>
+            prev.map((item) => ({
+              ...item,
+              buyer_name: null,
+              phone: null,
+              is_paid: false,
+            }))
+          );
+        }
+      } else if (!wasAdmin && event === "SIGNED_IN") {
+        void refreshTickets(true);
       }
     });
 
     return () => {
       subscription.unsubscribe();
     };
-  }, [supabase]);
+  }, [supabase, refreshTickets]);
 
   // Subscribe to Supabase Realtime postgres_changes on public.tickets & public.raffle_settings
   useEffect(() => {
@@ -230,7 +295,8 @@ export function TalonarioApp({
         },
         (payload) => {
           if (payload.eventType === "UPDATE" || payload.eventType === "INSERT") {
-            const updated = payload.new as Ticket;
+            const raw = payload.new as RawTicketRow;
+            const updated = normalizeTicket(raw, isAdminRef.current);
             setTickets((prev) =>
               prev.map((item) =>
                 item.number === updated.number ? updated : item
@@ -240,7 +306,7 @@ export function TalonarioApp({
               current && current.number === updated.number ? updated : current
             );
           } else if (payload.eventType === "DELETE") {
-            const removed = payload.old as Partial<Ticket>;
+            const removed = payload.old as Partial<RawTicketRow>;
             if (removed.number) {
               setTickets((prev) =>
                 prev.filter((item) => item.number !== removed.number)
@@ -325,7 +391,7 @@ export function TalonarioApp({
     let occupied = 0;
     let paid = 0;
     for (const ticket of tickets) {
-      if (ticket.buyer_name && ticket.buyer_name.trim()) {
+      if (ticket.is_occupied) {
         occupied += 1;
         if (ticket.is_paid) paid += 1;
       }
@@ -343,7 +409,7 @@ export function TalonarioApp({
     const matched = new Set<string>();
 
     const filtered = tickets.filter((ticket) => {
-      const isOccupied = Boolean(ticket.buyer_name && ticket.buyer_name.trim());
+      const isOccupied = ticket.is_occupied;
 
       if (filter === "available" && isOccupied) return false;
       if (filter === "occupied" && !isOccupied) return false;
@@ -352,10 +418,11 @@ export function TalonarioApp({
 
       if (!normalizedSearch) return true;
 
-      const nameMatches = ticket.buyer_name
-        ? normalizeText(ticket.buyer_name).includes(normalizedSearch)
-        : false;
       const numberMatches = ticket.number.includes(normalizedSearch);
+      const nameMatches =
+        isAdmin && ticket.buyer_name
+          ? normalizeText(ticket.buyer_name).includes(normalizedSearch)
+          : false;
 
       if (nameMatches || numberMatches) {
         matched.add(ticket.number);
@@ -365,13 +432,12 @@ export function TalonarioApp({
     });
 
     return { visibleTickets: filtered, matchingNumbers: matched };
-  }, [tickets, filter, deferredSearch]);
+  }, [tickets, filter, deferredSearch, isAdmin]);
 
   const handleSelectTicket = useCallback(
     (ticket: Ticket) => {
       if (isExpired) return;
-      const isOccupied = Boolean(ticket.buyer_name && ticket.buyer_name.trim());
-      if (!isOccupied) {
+      if (!ticket.is_occupied) {
         setReserveTarget(ticket);
       } else if (isAdmin) {
         setEditTarget(ticket);
@@ -415,7 +481,7 @@ export function TalonarioApp({
       }
 
       if (!data || data.length === 0) {
-        await refreshTickets();
+        await refreshTickets(isAdminRef.current);
         return {
           ok: false,
           error:
@@ -423,11 +489,11 @@ export function TalonarioApp({
         };
       }
 
-      const updated = data[0] as Ticket;
+      const updated = normalizeTicket(data[0] as RawTicketRow, isAdminRef.current);
       setTickets((prev) =>
         prev.map((item) => (item.number === updated.number ? updated : item))
       );
-      showToast(`¡Número #${ticketNumber} reservado para ${buyerName}!`);
+      showToast(`¡Número #${ticketNumber} reservado con éxito!`);
       return { ok: true };
     },
     [supabase, expiresAt, refreshTickets, showToast]
@@ -465,7 +531,7 @@ export function TalonarioApp({
         };
       }
 
-      const updated = data[0] as Ticket;
+      const updated = normalizeTicket(data[0] as RawTicketRow, true);
       setTickets((prev) =>
         prev.map((item) => (item.number === updated.number ? updated : item))
       );
@@ -504,7 +570,7 @@ export function TalonarioApp({
         };
       }
 
-      const updated = data[0] as Ticket;
+      const updated = normalizeTicket(data[0] as RawTicketRow, true);
       setTickets((prev) =>
         prev.map((item) => (item.number === updated.number ? updated : item))
       );
@@ -612,10 +678,7 @@ export function TalonarioApp({
       }
 
       // Clean up replaced or removed image in storage (best-effort)
-      if (
-        previousImageUrl &&
-        previousImageUrl !== nextImageUrl
-      ) {
+      if (previousImageUrl && previousImageUrl !== nextImageUrl) {
         const oldPath = extractStoragePathFromPublicUrl(previousImageUrl);
         if (oldPath) {
           void supabase.storage.from(RAFFLE_IMAGES_BUCKET).remove([oldPath]);
@@ -632,34 +695,56 @@ export function TalonarioApp({
   const handleAdminLogin = useCallback(
     async (
       email: string,
-      password: string
+      password: string,
+      keepSignedIn: boolean
     ): Promise<{ ok: boolean; error?: string }> => {
+      // Set cookie persistence preference BEFORE signing in so auth cookies respect it
+      setKeepSessionPreference(keepSignedIn);
+
       const { data, error } = await supabase.auth.signInWithPassword({
         email,
         password,
       });
 
       if (error || !data.user) {
+        clearKeepSessionPreference();
         return {
           ok: false,
           error: "Credenciales incorrectas. Verifica tu correo y contraseña.",
         };
       }
 
+      isAdminRef.current = true;
       setAdminEmail(data.user.email ?? email);
-      showToast("Modo Administrador activado.", "success");
+      await refreshTickets(true);
+      showToast(
+        keepSignedIn
+          ? "Modo Administrador activado (sesión guardada)."
+          : "Modo Administrador activado (sesión temporal).",
+        "success"
+      );
       return { ok: true };
     },
-    [supabase, showToast]
+    [supabase, refreshTickets, showToast]
   );
 
   const handleAdminLogout = useCallback(async () => {
+    clearKeepSessionPreference();
     await supabase.auth.signOut();
+    isAdminRef.current = false;
     setAdminEmail(null);
     setActiveTab("grid");
     setEditTarget(null);
     setExpirationOpen(false);
     setDetailsOpen(false);
+    setTickets((prev) =>
+      prev.map((item) => ({
+        ...item,
+        buyer_name: null,
+        phone: null,
+        is_paid: false,
+      }))
+    );
     if (filter === "paid" || filter === "pending") {
       setFilter("all");
     }
@@ -758,7 +843,7 @@ export function TalonarioApp({
 
       {/* Main Content */}
       <main className="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6 sm:py-8">
-        {/* Public Raffle Details Card (Prize, Description, Price, Draw Date, Lottery, Optional Image) */}
+        {/* Public Raffle Details Card (Prize, Description, Price, Draw Date, Lottery, Payment, Optional Image) */}
         <RaffleInfoCard
           settings={settings}
           isAdmin={isAdmin}
@@ -958,7 +1043,7 @@ export function TalonarioApp({
                     },
                     {
                       id: "occupied",
-                      label: isAdmin ? `Elegidos (${stats.occupied})` : "Elegidos",
+                      label: isAdmin ? `Elegidos (${stats.occupied})` : "Ocupados",
                     },
                     ...(isAdmin
                       ? [
@@ -990,8 +1075,16 @@ export function TalonarioApp({
                   type="search"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Filtrar por nombre o número..."
-                  aria-label="Filtrar cuadrícula por nombre o número"
+                  placeholder={
+                    isAdmin
+                      ? "Filtrar por nombre o número..."
+                      : "Buscar número (00–99)..."
+                  }
+                  aria-label={
+                    isAdmin
+                      ? "Filtrar cuadrícula por nombre o número"
+                      : "Buscar número del 00 al 99"
+                  }
                   className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-8 text-sm text-slate-900 placeholder:text-slate-400 shadow-2xs focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                 />
                 {searchQuery ? (
@@ -1017,12 +1110,14 @@ export function TalonarioApp({
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" />
-                Ocupado / Reservado
+                {isAdmin ? "Ocupado / Pendiente" : "Ocupado"}
               </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-3 w-3 rounded-sm border border-emerald-400 bg-emerald-100" />
-                Pagado
-              </span>
+              {isAdmin ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-3 w-3 rounded-sm border border-emerald-400 bg-emerald-100" />
+                  Pagado
+                </span>
+              ) : null}
             </div>
 
             {/* Responsive 00 - 99 Grid */}

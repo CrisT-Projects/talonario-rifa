@@ -3,7 +3,9 @@ import { createClient } from "@/lib/supabase/server";
 import { TalonarioApp } from "@/components/TalonarioApp";
 import {
   EMPTY_RAFFLE_SETTINGS,
+  normalizeTicket,
   type RaffleSettings,
+  type RawTicketRow,
   type Ticket,
 } from "@/types/ticket";
 
@@ -44,7 +46,15 @@ async function loadInitialTalonarioData() {
     supabase.auth.getClaims(),
   ]);
 
-  const initialTickets: Ticket[] = (ticketsResult.data as Ticket[] | null) ?? [];
+  const emailClaim = claimsResult.data?.claims?.email;
+  const initialAdminEmail = typeof emailClaim === "string" ? emailClaim : null;
+  const isAdmin = Boolean(initialAdminEmail);
+
+  const rawTickets = (ticketsResult.data as RawTicketRow[] | null) ?? [];
+  const initialTickets: Ticket[] = rawTickets.map((row) =>
+    normalizeTicket(row, isAdmin)
+  );
+
   const raw = settingsResult.data;
   const initialSettings: RaffleSettings = raw
     ? {
@@ -67,8 +77,6 @@ async function loadInitialTalonarioData() {
       }
     : EMPTY_RAFFLE_SETTINGS;
 
-  const emailClaim = claimsResult.data?.claims?.email;
-  const initialAdminEmail = typeof emailClaim === "string" ? emailClaim : null;
   const initialNowMs = Date.now();
 
   return {

@@ -1,9 +1,44 @@
-export interface Ticket {
+export interface RawTicketRow {
   number: string;
   buyer_name: string | null;
   phone: string | null;
   is_paid: boolean;
   updated_at: string;
+}
+
+export interface Ticket {
+  number: string;
+  is_occupied: boolean;
+  buyer_name: string | null;
+  phone: string | null;
+  is_paid: boolean;
+  updated_at: string;
+}
+
+export function normalizeTicket(
+  row: RawTicketRow,
+  includePrivate: boolean
+): Ticket {
+  const isOccupied = Boolean(row.buyer_name && row.buyer_name.trim());
+  if (includePrivate) {
+    return {
+      number: row.number,
+      is_occupied: isOccupied,
+      buyer_name: row.buyer_name,
+      phone: row.phone,
+      is_paid: Boolean(row.is_paid),
+      updated_at: row.updated_at,
+    };
+  }
+
+  return {
+    number: row.number,
+    is_occupied: isOccupied,
+    buyer_name: null,
+    phone: null,
+    is_paid: false,
+    updated_at: row.updated_at,
+  };
 }
 
 export interface RaffleSettings {

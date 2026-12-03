@@ -19,7 +19,7 @@ function TicketCardComponent({
   isHighlighted,
   onSelect,
 }: TicketCardProps) {
-  const isOccupied = Boolean(ticket.buyer_name && ticket.buyer_name.trim());
+  const isOccupied = ticket.is_occupied;
   const canEdit = isAdmin && !isExpired;
   const isClickable = !isExpired && (!isOccupied || isAdmin);
 
@@ -29,7 +29,8 @@ function TicketCardComponent({
   };
 
   if (isOccupied) {
-    const isPaid = ticket.is_paid;
+    // Only administrators can see payment color/status and participant names
+    const showPaidStyle = isAdmin && ticket.is_paid;
 
     return (
       <button
@@ -37,22 +38,22 @@ function TicketCardComponent({
         onClick={handleClick}
         disabled={!isClickable}
         title={
-          canEdit
-            ? `Editar #${ticket.number} — ${ticket.buyer_name}${
-                ticket.phone ? ` (${ticket.phone})` : ""
-              }`
-            : `#${ticket.number} reservado por ${ticket.buyer_name}${
-                isExpired ? " (talonario cerrado)" : ""
-              }`
+          isAdmin
+            ? `${canEdit ? "Editar " : ""}#${ticket.number} — ${
+                ticket.buyer_name ?? "Ocupado"
+              }${ticket.phone ? ` (${ticket.phone})` : ""}`
+            : `#${ticket.number} ocupado${isExpired ? " (talonario cerrado)" : ""}`
         }
         aria-label={
-          canEdit
-            ? `Editar número ${ticket.number}, reservado por ${ticket.buyer_name}`
-            : `Número ${ticket.number}, ocupado por ${ticket.buyer_name}`
+          isAdmin
+            ? `Número ${ticket.number}, reservado por ${
+                ticket.buyer_name ?? "participante"
+              }`
+            : `Número ${ticket.number}, ocupado`
         }
         className={[
           "group relative flex min-h-[104px] flex-col items-center justify-between rounded-2xl border p-2.5 text-center transition-all duration-200 select-none",
-          isPaid
+          showPaidStyle
             ? "border-emerald-300/90 bg-gradient-to-b from-emerald-50 to-emerald-100/70 text-emerald-950 shadow-xs"
             : "border-amber-300/90 bg-gradient-to-b from-amber-50 to-amber-100/75 text-amber-950 shadow-xs",
           canEdit
@@ -91,22 +92,21 @@ function TicketCardComponent({
           </span>
         </div>
 
-        {/* Participant Name + Admin payment badge */}
-        <div className="flex w-full flex-col items-center gap-1">
-          <span className="w-full truncate text-[11px] font-semibold leading-tight text-slate-800 sm:text-xs">
-            {ticket.buyer_name}
-          </span>
-
-          {isAdmin ? (
+        {/* Footer: Admin sees Name + Payment Badge; Public sees only "Ocupado" */}
+        {isAdmin ? (
+          <div className="flex w-full flex-col items-center gap-1">
+            <span className="w-full truncate text-[11px] font-semibold leading-tight text-slate-800 sm:text-xs">
+              {ticket.buyer_name}
+            </span>
             <span
               className={[
                 "inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider",
-                isPaid
+                ticket.is_paid
                   ? "bg-emerald-600 text-white"
                   : "bg-amber-200/90 text-amber-900",
               ].join(" ")}
             >
-              {isPaid ? (
+              {ticket.is_paid ? (
                 <>
                   <CheckCircle2 className="h-2.5 w-2.5" />
                   Pagado
@@ -118,8 +118,12 @@ function TicketCardComponent({
                 </>
               )}
             </span>
-          ) : null}
-        </div>
+          </div>
+        ) : (
+          <span className="rounded-full bg-amber-200/80 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+            Ocupado
+          </span>
+        )}
       </button>
     );
   }

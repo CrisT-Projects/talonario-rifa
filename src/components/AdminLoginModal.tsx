@@ -7,13 +7,15 @@ interface AdminLoginModalProps {
   onClose: () => void;
   onLogin: (
     email: string,
-    password: string
+    password: string,
+    keepSignedIn: boolean
   ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export function AdminLoginModal({ onClose, onLogin }: AdminLoginModalProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [keepSignedIn, setKeepSignedIn] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const emailRef = useRef<HTMLInputElement>(null);
@@ -40,7 +42,7 @@ export function AdminLoginModal({ onClose, onLogin }: AdminLoginModalProps) {
     setSubmitting(true);
     setError(null);
 
-    const result = await onLogin(email.trim(), password);
+    const result = await onLogin(email.trim(), password, keepSignedIn);
 
     setSubmitting(false);
 
@@ -86,7 +88,7 @@ export function AdminLoginModal({ onClose, onLogin }: AdminLoginModalProps) {
             onClick={onClose}
             disabled={submitting}
             aria-label="Cerrar ventana"
-            className="rounded-xl p-2 text-slate-300 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
+            className="cursor-pointer rounded-xl p-2 text-slate-300 transition-colors hover:bg-white/10 hover:text-white disabled:opacity-50"
           >
             <X className="h-5 w-5" />
           </button>
@@ -139,6 +141,29 @@ export function AdminLoginModal({ onClose, onLogin }: AdminLoginModalProps) {
               />
             </div>
           </div>
+
+          {/* Keep signed in option */}
+          <label
+            htmlFor="admin-keep-signed-in"
+            className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50/80 p-3 select-none"
+          >
+            <input
+              id="admin-keep-signed-in"
+              type="checkbox"
+              checked={keepSignedIn}
+              onChange={(e) => setKeepSignedIn(e.target.checked)}
+              disabled={submitting}
+              className="mt-0.5 h-4 w-4 cursor-pointer rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+            />
+            <span className="text-xs leading-snug text-slate-700">
+              <span className="block font-semibold text-slate-900">
+                Mantener sesión iniciada
+              </span>
+              <span className="text-slate-500">
+                Recordar tu acceso en este dispositivo al cerrar el navegador.
+              </span>
+            </span>
+          </label>
 
           {error ? (
             <div

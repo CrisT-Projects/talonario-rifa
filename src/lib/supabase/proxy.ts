@@ -1,5 +1,9 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import {
+  KEEP_SESSION_COOKIE,
+  KEEP_SESSION_MAX_AGE_SECONDS,
+} from "@/lib/supabase/session-persistence";
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
@@ -15,6 +19,9 @@ export async function updateSession(request: NextRequest) {
     return supabaseResponse;
   }
 
+  const keepSession =
+    request.cookies.get(KEEP_SESSION_COOKIE)?.value !== "0";
+
   const supabase = createServerClient(supabaseUrl, supabaseKey, {
     cookies: {
       getAll() {
@@ -27,9 +34,28 @@ export async function updateSession(request: NextRequest) {
         supabaseResponse = NextResponse.next({
           request,
         });
-        cookiesToSet.forEach(({ name, value, options }) =>
-          supabaseResponse.cookies.set(name, value, options)
-        );
+        cookiesToSet.forEach(({ name, value, options }) => {
+          const isDeleting = value === "" || options?.maxAge === 0;
+          if (isDeleting) {
+            supabaseResponse.cookies.set(name, value, options);
+            return;
+          }
+
+          if (!keepSession) {
+            const sessionOnlyOptions = { ...options };
+            delete sessionOnlyOptions.maxAge;
+            delete sessionOnlyOptions.expires;
+            supabaseResponse.cookies.set(name, value, sessionOnlyOptions);
+          } else {
+            supabaseResponse.cookies.set(name, value, {
+              ...options,
+              maxAge:
+                typeof options?.maxAge === "number" && options.maxAge > 0
+                  ? options.maxAge
+                  : KEEP_SESSION_MAX_AGE_SECONDS,
+            });
+          }
+        });
         Object.entries(headers).forEach(([key, value]) =>
           supabaseResponse.headers.set(key, value)
         );
